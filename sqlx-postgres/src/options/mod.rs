@@ -1,9 +1,9 @@
+use sqlx_core::connection::ConnectionStateReporter;
+pub use ssl_mode::PgSslMode;
 use std::borrow::Cow;
 use std::env::var;
 use std::fmt::{Display, Write};
 use std::path::{Path, PathBuf};
-
-pub use ssl_mode::PgSslMode;
 
 use crate::{connection::LogSettings, net::tls::CertificateInput};
 
@@ -103,6 +103,7 @@ pub struct PgConnectOptions {
     pub(crate) log_settings: LogSettings,
     pub(crate) extra_float_digits: Option<Cow<'static, str>>,
     pub(crate) options: Option<String>,
+    pub(crate) state_reporter: Option<ConnectionStateReporter>,
 }
 
 impl Default for PgConnectOptions {
@@ -169,6 +170,7 @@ impl PgConnectOptions {
             extra_float_digits: Some("2".into()),
             log_settings: Default::default(),
             options: var("PGOPTIONS").ok(),
+            state_reporter: None,
         }
     }
 

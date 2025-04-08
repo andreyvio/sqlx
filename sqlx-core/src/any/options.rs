@@ -1,5 +1,5 @@
 use crate::any::AnyConnection;
-use crate::connection::{ConnectOptions, LogSettings};
+use crate::connection::{ConnectOptions, ConnectionStateReporter, LogSettings};
 use crate::error::Error;
 use futures_core::future::BoxFuture;
 use log::LevelFilter;
@@ -19,6 +19,7 @@ use url::Url;
 pub struct AnyConnectOptions {
     pub database_url: Url,
     pub log_settings: LogSettings,
+    pub state_reporter: Option<ConnectionStateReporter>,
 }
 impl FromStr for AnyConnectOptions {
     type Err = Error;
@@ -29,6 +30,7 @@ impl FromStr for AnyConnectOptions {
                 .parse::<Url>()
                 .map_err(|e| Error::Configuration(e.into()))?,
             log_settings: LogSettings::default(),
+            state_reporter: None,
         })
     }
 }
@@ -40,6 +42,7 @@ impl ConnectOptions for AnyConnectOptions {
         Ok(AnyConnectOptions {
             database_url: url.clone(),
             log_settings: LogSettings::default(),
+            state_reporter: None,
         })
     }
 
@@ -60,6 +63,11 @@ impl ConnectOptions for AnyConnectOptions {
     fn log_slow_statements(mut self, level: LevelFilter, duration: Duration) -> Self {
         self.log_settings.slow_statements_level = level;
         self.log_settings.slow_statements_duration = duration;
+        self
+    }
+
+    fn report_connection_state(mut self, reporter: ConnectionStateReporter) -> Self {
+        self.state_reporter = Some(reporter);
         self
     }
 }
