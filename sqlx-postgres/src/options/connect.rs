@@ -3,6 +3,7 @@ use crate::error::Error;
 use crate::{PgConnectOptions, PgConnection};
 use futures_core::future::BoxFuture;
 use log::LevelFilter;
+use sqlx_core::connection::ConnectionStateReporter;
 use sqlx_core::Url;
 use std::time::Duration;
 
@@ -31,6 +32,11 @@ impl ConnectOptions for PgConnectOptions {
 
     fn log_slow_statements(mut self, level: LevelFilter, duration: Duration) -> Self {
         self.log_settings.log_slow_statements(level, duration);
+        self
+    }
+
+    fn report_connection_state(mut self, reporter: ConnectionStateReporter) -> Self {
+        self.state_reporter = Some(reporter);
         self
     }
 }

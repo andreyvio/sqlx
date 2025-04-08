@@ -1,12 +1,15 @@
 use crate::database::{Database, HasStatementCache};
 use crate::error::Error;
 
+use crate::pool::{PoolConnectionState, RawConnectionState, TimestampedStateEntry};
 use crate::transaction::Transaction;
+use dashmap::DashMap;
 use futures_core::future::BoxFuture;
 use log::LevelFilter;
-use std::fmt::Debug;
+use std::fmt::{Debug, Formatter};
 use std::str::FromStr;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use url::Url;
 
 /// Represents a single database connection.
@@ -183,6 +186,54 @@ impl LogSettings {
     }
 }
 
+pub struct ConnectionStateEntry {
+    pub id: usize,
+    pub raw: TimestampedStateEntry<RawConnectionState>,
+    pub pool: Option<TimestampedStateEntry<PoolConnectionState>>,
+}
+
+#[derive(Clone)]
+pub struct ConnectionStateReporter {
+    pub id: usize,
+    pub pool: Arc<DashMap<usize, TimestampedStateEntry<PoolConnectionState>>>,
+    pub raw: Arc<DashMap<usize, TimestampedStateEntry<RawConnectionState>>>,
+}
+
+impl Debug for ConnectionStateReporter {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        // skipping middleware_stack field for now
+        f.debug_struct("ConnectionStateReporter")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConnectionStateReporter {
+    pub fn report_pool_state(&self, state: PoolConnectionState) {
+        self.pool.insert(
+            self.id,
+            TimestampedStateEntry {
+                since: Instant::now(),
+                state,
+            },
+        );
+    }
+    pub fn report_raw_state(&self, state: RawConnectionState) {
+        if matches!(state, RawConnectionState::Closed) {
+            self.pool.remove(&self.id);
+            self.raw.remove(&self.id);
+        } else {
+            self.raw.insert(
+                self.id,
+                TimestampedStateEntry {
+                    since: Instant::now(),
+                    state,
+                },
+            );
+        }
+    }
+}
+
 pub trait ConnectOptions: 'static + Send + Sync + FromStr<Err = Error> + Debug + Clone {
     type Connection: Connection<Options = Self> + ?Sized;
 
@@ -235,4 +286,6 @@ pub trait ConnectOptions: 'static + Send + Sync + FromStr<Err = Error> + Debug +
         self.log_statements(LevelFilter::Off)
             .log_slow_statements(LevelFilter::Off, Duration::default())
     }
+
+    fn report_connection_state(self, reporter: ConnectionStateReporter) -> Self;
 }

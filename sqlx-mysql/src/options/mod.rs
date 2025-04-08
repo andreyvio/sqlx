@@ -1,3 +1,4 @@
+use sqlx_core::connection::ConnectionStateReporter;
 use std::path::{Path, PathBuf};
 
 mod connect;
@@ -80,6 +81,7 @@ pub struct MySqlConnectOptions {
     pub(crate) no_engine_substitution: bool,
     pub(crate) timezone: Option<String>,
     pub(crate) set_names: bool,
+    pub(crate) state_reporter: Option<ConnectionStateReporter>,
 }
 
 impl Default for MySqlConnectOptions {
@@ -111,6 +113,7 @@ impl MySqlConnectOptions {
             no_engine_substitution: true,
             timezone: Some(String::from("+00:00")),
             set_names: true,
+            state_reporter: None,
         }
     }
 

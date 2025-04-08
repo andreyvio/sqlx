@@ -71,6 +71,9 @@ use crate::error::Error;
 use crate::transaction::Transaction;
 
 pub use self::connection::PoolConnection;
+pub use self::connection::{
+    ConnectionStateTracker, PoolConnectionState, RawConnectionState, TimestampedStateEntry,
+};
 use self::inner::PoolInner;
 #[doc(hidden)]
 pub use self::maybe::MaybePoolConnection;

@@ -11,6 +11,7 @@ use crate::connection::LogSettings;
 pub use auto_vacuum::SqliteAutoVacuum;
 pub use journal_mode::SqliteJournalMode;
 pub use locking_mode::SqliteLockingMode;
+use sqlx_core::connection::ConnectionStateReporter;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use std::{borrow::Cow, time::Duration};
@@ -90,6 +91,8 @@ pub struct SqliteConnectOptions {
 
     #[cfg(feature = "regexp")]
     pub(crate) register_regexp_function: bool,
+
+    pub(crate) state_reporter: Option<ConnectionStateReporter>,
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +215,7 @@ impl SqliteConnectOptions {
             optimize_on_close: OptimizeOnClose::Disabled,
             #[cfg(feature = "regexp")]
             register_regexp_function: false,
+            state_reporter: None,
         }
     }
 

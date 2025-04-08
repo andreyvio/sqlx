@@ -18,9 +18,9 @@ use crate::transaction::Transaction;
 use crate::types::Oid;
 use crate::{PgConnectOptions, PgTypeInfo, Postgres};
 
-pub(crate) use sqlx_core::connection::*;
-
 pub use self::stream::PgStream;
+pub(crate) use sqlx_core::connection::*;
+use sqlx_core::pool::RawConnectionState;
 
 pub(crate) mod describe;
 mod establish;
@@ -70,6 +70,8 @@ pub struct PgConnectionInner {
     pub(crate) transaction_depth: usize,
 
     log_settings: LogSettings,
+
+    pub(crate) state_reporter: Option<ConnectionStateReporter>,
 }
 
 impl PgConnection {
@@ -113,6 +115,13 @@ impl PgConnection {
             .ok_or_else(|| err_protocol!("received more ReadyForQuery messages than expected"))?;
 
         self.inner.transaction_status = message.decode::<ReadyForQuery>()?.transaction_status;
+        self.inner.state_reporter.as_ref().map(|r| {
+            r.report_raw_state(match self.inner.transaction_status {
+                TransactionStatus::Idle => RawConnectionState::ReadyIdle,
+                TransactionStatus::Transaction => RawConnectionState::ReadyInTx,
+                TransactionStatus::Error => RawConnectionState::Error,
+            })
+        });
 
         Ok(())
     }
@@ -147,19 +156,45 @@ impl Connection for PgConnection {
         // On receipt of this message, the backend closes the
         // connection and terminates.
 
+        self.inner
+            .state_reporter
+            .as_ref()
+            .map(|r| r.report_raw_state(RawConnectionState::Closing));
         Box::pin(async move {
-            self.inner.stream.send(Terminate).await?;
-            self.inner.stream.shutdown().await?;
-
+            if let Err(err) = self.inner.stream.send(Terminate).await {
+                self.inner
+                    .state_reporter
+                    .as_ref()
+                    .map(|r| r.report_raw_state(RawConnectionState::Closed));
+                return Err(err);
+            }
+            if let Err(err) = self.inner.stream.shutdown().await {
+                self.inner
+                    .state_reporter
+                    .as_ref()
+                    .map(|r| r.report_raw_state(RawConnectionState::Closed));
+                return Err(err.into());
+            }
+            self.inner
+                .state_reporter
+                .as_ref()
+                .map(|r| r.report_raw_state(RawConnectionState::Closed));
             Ok(())
         })
     }
 
     fn close_hard(mut self) -> BoxFuture<'static, Result<(), Error>> {
+        self.inner
+            .state_reporter
+            .as_ref()
+            .map(|r| r.report_raw_state(RawConnectionState::Closing));
         Box::pin(async move {
-            self.inner.stream.shutdown().await?;
-
-            Ok(())
+            let res = self.inner.stream.shutdown().await;
+            self.inner
+                .state_reporter
+                .as_ref()
+                .map(|r| r.report_raw_state(RawConnectionState::Closed));
+            res.map_err(Into::into)
         })
     }
 

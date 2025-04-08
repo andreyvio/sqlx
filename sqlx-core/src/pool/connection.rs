@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use crate::sync::AsyncSemaphoreReleaser;
 
-use crate::connection::Connection;
+use crate::connection::{Connection, ConnectionStateEntry, ConnectionStateReporter};
 use crate::database::Database;
 use crate::error::Error;
 
 use super::inner::{is_beyond_max_lifetime, DecrementSizeGuard, PoolInner};
 use crate::pool::options::PoolConnectionMetadata;
+use dashmap::DashMap;
 use std::future::Future;
 
 const CLOSE_ON_DROP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,6 +27,7 @@ pub struct PoolConnection<DB: Database> {
 
 pub(super) struct Live<DB: Database> {
     pub(super) raw: DB::Connection,
+    pub(super) state_reporter: Option<ConnectionStateReporter>,
     pub(super) created_at: Instant,
 }
 
@@ -38,6 +40,54 @@ pub(super) struct Idle<DB: Database> {
 pub(super) struct Floating<DB: Database, C> {
     pub(super) inner: C,
     pub(super) guard: DecrementSizeGuard<DB>,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct ConnectionStateTracker {
+    pub pool: Arc<DashMap<usize, TimestampedStateEntry<PoolConnectionState>>>,
+    pub raw: Arc<DashMap<usize, TimestampedStateEntry<RawConnectionState>>>,
+}
+
+impl ConnectionStateTracker {
+    pub fn all_entries(&self) -> Vec<ConnectionStateEntry> {
+        let mut result = Vec::with_capacity(self.raw.len());
+        for e in self.raw.iter() {
+            result.push(ConnectionStateEntry {
+                id: *e.key(),
+                raw: e.value().clone(),
+                pool: self.pool.get(e.key()).map(|x| x.value().clone()),
+            });
+        }
+        result
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TimestampedStateEntry<S> {
+    pub since: Instant,
+    pub state: S,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum PoolConnectionState {
+    FloatingLive,
+    FloatingIdle,
+    AttachedLive,
+    AttachedIdle,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum RawConnectionState {
+    New,
+    Connected,
+    ReadyIdle,
+    ReadyInTx,
+    Error,
+    Running(String),
+    Closing,
+    Closed,
 }
 
 const EXPECT_MSG: &str = "BUG: inner connection already taken!";
@@ -212,6 +262,7 @@ impl<DB: Database> Drop for PoolConnection<DB> {
 
 impl<DB: Database> Live<DB> {
     pub fn float(self, pool: Arc<PoolInner<DB>>) -> Floating<DB, Self> {
+        self.report_pool_state(PoolConnectionState::FloatingLive);
         Floating {
             inner: self,
             // create a new guard from a previously leaked permit
@@ -223,6 +274,12 @@ impl<DB: Database> Live<DB> {
         Idle {
             live: self,
             idle_since: Instant::now(),
+        }
+    }
+
+    pub fn report_pool_state(&self, state: PoolConnectionState) {
+        if let Some(reporter) = &self.state_reporter {
+            reporter.report_pool_state(state);
         }
     }
 }
@@ -242,17 +299,26 @@ impl<DB: Database> DerefMut for Idle<DB> {
 }
 
 impl<DB: Database> Floating<DB, Live<DB>> {
-    pub fn new_live(conn: DB::Connection, guard: DecrementSizeGuard<DB>) -> Self {
+    pub fn new_live(
+        conn: DB::Connection,
+        guard: DecrementSizeGuard<DB>,
+        state_reporter: Option<ConnectionStateReporter>,
+    ) -> Self {
+        if let Some(reporter) = &state_reporter {
+            reporter.report_pool_state(PoolConnectionState::FloatingLive);
+        }
         Self {
             inner: Live {
                 raw: conn,
                 created_at: Instant::now(),
+                state_reporter,
             },
             guard,
         }
     }
 
     pub fn reattach(self) -> PoolConnection<DB> {
+        self.report_pool_state(PoolConnectionState::AttachedLive);
         let Floating { inner, guard } = self;
 
         let pool = Arc::clone(&guard.pool);
@@ -363,6 +429,8 @@ impl<DB: Database> Floating<DB, Idle<DB>> {
         pool: Arc<PoolInner<DB>>,
         permit: AsyncSemaphoreReleaser<'_>,
     ) -> Self {
+        idle.live
+            .report_pool_state(PoolConnectionState::FloatingIdle);
         Self {
             inner: idle,
             guard: DecrementSizeGuard::from_permit(pool, permit),
@@ -374,6 +442,9 @@ impl<DB: Database> Floating<DB, Idle<DB>> {
     }
 
     pub fn into_live(self) -> Floating<DB, Live<DB>> {
+        self.inner
+            .live
+            .report_pool_state(PoolConnectionState::FloatingLive);
         Floating {
             inner: self.inner.live,
             guard: self.guard,
