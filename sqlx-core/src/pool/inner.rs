@@ -1,9 +1,9 @@
 use super::connection::{Floating, Idle, Live};
-use crate::connection::ConnectOptions;
 use crate::connection::Connection;
+use crate::connection::{ConnectOptions, ConnectionStateReporter};
 use crate::database::Database;
 use crate::error::Error;
-use crate::pool::{deadline_as_timeout, CloseEvent, Pool, PoolOptions};
+use crate::pool::{deadline_as_timeout, CloseEvent, Pool, PoolConnectionState, PoolOptions};
 use crossbeam_queue::ArrayQueue;
 
 use crate::sync::{AsyncSemaphore, AsyncSemaphoreReleaser};
@@ -34,6 +34,7 @@ pub(crate) struct PoolInner<DB: Database> {
     pub(super) options: PoolOptions<DB>,
     pub(crate) acquire_time_level: Option<Level>,
     pub(crate) acquire_slow_level: Option<Level>,
+    pub(super) conn_counter: AtomicUsize,
 }
 
 impl<DB: Database> PoolInner<DB> {
@@ -63,6 +64,7 @@ impl<DB: Database> PoolInner<DB> {
             acquire_time_level: private_level_filter_to_trace_level(options.acquire_time_level),
             acquire_slow_level: private_level_filter_to_trace_level(options.acquire_slow_level),
             options,
+            conn_counter: AtomicUsize::new(1),
         };
 
         let pool = Arc::new(pool);
@@ -202,6 +204,8 @@ impl<DB: Database> PoolInner<DB> {
 
         let Floating { inner: idle, guard } = floating.into_idle();
 
+        idle.live
+            .report_pool_state(PoolConnectionState::AttachedIdle);
         if self.idle_conns.push(idle).is_err() {
             panic!("BUG: connection queue overflow in release()");
         }
@@ -330,6 +334,16 @@ impl<DB: Database> PoolInner<DB> {
         let mut backoff = Duration::from_millis(10);
         let max_backoff = deadline_as_timeout(deadline)? / 5;
 
+        let state_reporter = self
+            .options
+            .state_tracker
+            .as_ref()
+            .map(|t| ConnectionStateReporter {
+                id: self.conn_counter.fetch_add(1, Ordering::Acquire),
+                pool: t.pool.clone(),
+                raw: t.raw.clone(),
+            });
+
         loop {
             let timeout = deadline_as_timeout(deadline)?;
 
@@ -340,6 +354,17 @@ impl<DB: Database> PoolInner<DB> {
                 .read()
                 .expect("write-lock holder panicked")
                 .clone();
+
+            let connect_options = if let Some(reporter) = &state_reporter {
+                Arc::new(
+                    connect_options
+                        .as_ref()
+                        .clone()
+                        .report_connection_state(reporter.clone()),
+                )
+            } else {
+                connect_options
+            };
 
             // result here is `Result<Result<C, Error>, TimeoutError>`
             // if this block does not return, sleep for the backoff timeout and try again
@@ -359,7 +384,7 @@ impl<DB: Database> PoolInner<DB> {
                     };
 
                     match res {
-                        Ok(()) => return Ok(Floating::new_live(raw, guard)),
+                        Ok(()) => return Ok(Floating::new_live(raw, guard, state_reporter)),
                         Err(error) => {
                             tracing::error!(%error, "error returned from after_connect");
                             // The connection is broken, don't try to close nicely.

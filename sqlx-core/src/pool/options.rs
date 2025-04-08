@@ -1,6 +1,7 @@
 use crate::connection::Connection;
 use crate::database::Database;
 use crate::error::Error;
+use crate::pool::connection::ConnectionStateTracker;
 use crate::pool::inner::PoolInner;
 use crate::pool::Pool;
 use futures_core::future::BoxFuture;
@@ -83,6 +84,7 @@ pub struct PoolOptions<DB: Database> {
     pub(crate) max_lifetime: Option<Duration>,
     pub(crate) idle_timeout: Option<Duration>,
     pub(crate) fair: bool,
+    pub(crate) state_tracker: Option<Arc<ConnectionStateTracker>>,
 
     pub(crate) parent_pool: Option<Pool<DB>>,
 }
@@ -106,6 +108,7 @@ impl<DB: Database> Clone for PoolOptions<DB> {
             max_lifetime: self.max_lifetime,
             idle_timeout: self.idle_timeout,
             fair: self.fair,
+            state_tracker: self.state_tracker.clone(),
             parent_pool: self.parent_pool.clone(),
         }
     }
@@ -161,6 +164,7 @@ impl<DB: Database> PoolOptions<DB> {
             idle_timeout: Some(Duration::from_secs(10 * 60)),
             max_lifetime: Some(Duration::from_secs(30 * 60)),
             fair: true,
+            state_tracker: None,
             parent_pool: None,
         }
     }
@@ -172,6 +176,11 @@ impl<DB: Database> PoolOptions<DB> {
     /// application in high-availability deployments).
     pub fn max_connections(mut self, max: u32) -> Self {
         self.max_connections = max;
+        self
+    }
+
+    pub fn track_connections(mut self, state_tracker: Arc<ConnectionStateTracker>) -> Self {
+        self.state_tracker = Some(state_tracker);
         self
     }
 

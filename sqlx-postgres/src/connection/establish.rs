@@ -1,4 +1,5 @@
 use crate::HashMap;
+use sqlx_core::pool::RawConnectionState;
 
 use crate::common::StatementCache;
 use crate::connection::{sasl, stream::PgStream};
@@ -16,8 +17,18 @@ use super::PgConnectionInner;
 
 impl PgConnection {
     pub(crate) async fn establish(options: &PgConnectOptions) -> Result<Self, Error> {
+        options
+            .state_reporter
+            .as_ref()
+            .map(|r| r.report_raw_state(RawConnectionState::New));
+
         // Upgrade to TLS if we were asked to and the server supports it
         let mut stream = PgStream::connect(options).await?;
+
+        options
+            .state_reporter
+            .as_ref()
+            .map(|r| r.report_raw_state(RawConnectionState::Connected));
 
         // To begin a session, a frontend opens a connection to the server
         // and sends a startup message.
@@ -149,6 +160,7 @@ impl PgConnection {
                 cache_type_info: HashMap::new(),
                 cache_elem_type_to_array: HashMap::new(),
                 log_settings: options.log_settings.clone(),
+                state_reporter: options.state_reporter.clone(),
             }),
         })
     }

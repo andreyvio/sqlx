@@ -17,6 +17,7 @@ use futures_core::stream::BoxStream;
 use futures_core::Stream;
 use futures_util::TryStreamExt;
 use sqlx_core::arguments::Arguments;
+use sqlx_core::pool::RawConnectionState;
 use sqlx_core::Either;
 use std::{borrow::Cow, pin::pin, sync::Arc};
 
@@ -208,6 +209,11 @@ impl PgConnection {
         self.wait_until_ready().await?;
 
         let mut metadata: Arc<PgStatementMetadata>;
+
+        self.inner
+            .state_reporter
+            .as_ref()
+            .map(|r| r.report_raw_state(RawConnectionState::Running(query.to_string())));
 
         let format = if let Some(mut arguments) = arguments {
             // Check this before we write anything to the stream.
