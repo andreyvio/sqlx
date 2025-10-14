@@ -133,7 +133,7 @@ where
     ///
     /// If `false`, the prepared statement will be closed after execution.
     ///
-    /// Default: `true`.
+    /// Default: `false`.
     pub fn persistent(mut self, value: bool) -> Self {
         self.persistent = value;
         self
@@ -507,7 +507,7 @@ where
         database: PhantomData,
         arguments: Some(Ok(Default::default())),
         statement: Either::Right(statement),
-        persistent: true,
+        persistent: false,
     }
 }
 
@@ -524,7 +524,7 @@ where
         database: PhantomData,
         arguments: Some(Ok(arguments)),
         statement: Either::Right(statement),
-        persistent: true,
+        persistent: false,
     }
 }
 
@@ -660,7 +660,7 @@ where
         database: PhantomData,
         arguments: Some(Ok(Default::default())),
         statement: Either::Left(sql),
-        persistent: true,
+        persistent: false,
     }
 }
 
@@ -688,6 +688,6 @@ where
         database: PhantomData,
         arguments: Some(arguments),
         statement: Either::Left(sql),
-        persistent: true,
+        persistent: false,
     }
 }

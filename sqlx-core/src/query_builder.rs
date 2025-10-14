@@ -457,7 +457,7 @@ where
             statement: Either::Left(&self.query),
             arguments: self.arguments.take().map(Ok),
             database: PhantomData,
-            persistent: true,
+            persistent: false,
         }
     }
 
