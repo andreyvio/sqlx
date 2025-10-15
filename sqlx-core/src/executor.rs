@@ -230,7 +230,7 @@ impl<'q, DB: Database> Execute<'q, DB> for &'q str {
 
     #[inline]
     fn persistent(&self) -> bool {
-        true
+        false
     }
 }
 
@@ -252,6 +252,6 @@ impl<'q, DB: Database> Execute<'q, DB> for (&'q str, Option<<DB as Database>::Ar
 
     #[inline]
     fn persistent(&self) -> bool {
-        true
+        false
     }
 }
